@@ -1,0 +1,30 @@
+{
+  "moving__hll": {
+    "L1_u_mean": 0.04161164277089993,
+    "Linf_u": 0.834501322086,
+    "depth_error": 0.0,
+    "normal_velocity_error": 0.0,
+    "mixed_rows": 6
+  },
+  "moving__hllc": {
+    "L1_u_mean": 0.021252100387139924,
+    "Linf_u": 0.6910295696359932,
+    "depth_error": 0.0,
+    "normal_velocity_error": 0.0,
+    "mixed_rows": 4
+  },
+  "stationary__hll": {
+    "L1_u_mean": 0.04178139530839999,
+    "Linf_u": 0.829109760075,
+    "depth_error": 0.0,
+    "normal_velocity_error": 0.0,
+    "mixed_rows": 6
+  },
+  "stationary__hllc": {
+    "L1_u_mean": 0.0,
+    "Linf_u": 0.0,
+    "depth_error": 0.0,
+    "normal_velocity_error": 0.0,
+    "mixed_rows": 0
+  }
+}

@@ -10,3 +10,9 @@ Allclean text eol=lf
 *.H text eol=lf
 *.py text eol=lf
 *.tex text eol=lf
+
+# These files are frozen by SHA-256 in the final-study manifest/provenance.
+# Preserve their exact bytes on every platform, including Linux checkouts.
+final_study/cases/** -text
+final_study/solver/SWEshockFoam.C -text
+final_study/solver/Make/* text eol=lf

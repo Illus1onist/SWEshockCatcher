@@ -25,3 +25,14 @@ report/*.toc
 
 # local development copies
 *.orig
+
+# Final-study generated runs and TeX intermediates
+final_study/generated/
+report_final/*.aux
+report_final/*.log
+report_final/*.out
+report_final/*.toc
+report_final/*.fls
+report_final/*.fdb_latexmk
+report_final/*.synctex.gz
+report_final/build-pass*.txt

@@ -1,0 +1,322 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=24mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype,amsmath,amssymb,bm,graphicx,booktabs,array}
+\usepackage{caption,float,enumitem,fancyhdr,listings,xcolor,placeins}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figures/}}
+\setlength{\parskip}{5pt}\setlength{\parindent}{0pt}
+\setlist{nosep}
+\pagestyle{fancy}\fancyhf{}\fancyhead[L]{SWEshockCatcher: final technical report}
+\fancyhead[R]{G. Guliy}\fancyfoot[C]{\thepage}\setlength{\headheight}{14pt}
+\newcommand{\tabfile}[1]{\par\begin{table}[H]\centering\small\input{tables/#1.tex}\caption{\csname title#1\endcsname}\label{tab:#1}\end{table}\par}
+\expandafter\def\csname titleresources\endcsname{Measured serial resources. Smooth shear uses the finest temporal reference step.}
+\expandafter\def\csname titlelimiter_wet\endcsname{Wet dam-break limiter matrix, $N=2000$, $t=1$ s. Peak and TV growth are percentages.}
+\expandafter\def\csname titleplanar_errors\endcsname{Mean depth errors $E_h$ [m] on the finest planar meshes.}
+\expandafter\def\csname titlemesh_orders\endcsname{Measured refinement slopes. Stationary contact error is zero, so its order is undefined.}
+\expandafter\def\csname titletime_orders\endcsname{Fixed-mesh temporal refinement for SSPRK2. $D_t$ is scaled by 2 m/s.}
+\expandafter\def\csname titleshear_errors\endcsname{Physical mean shear-velocity errors [m/s] at $N_y=100$, $t=0.2$ s.}
+\expandafter\def\csname titleradial_metrics\endcsname{Main point-selected $400^2$ radial comparison at $t=2$ s.}
+\expandafter\def\csname titlebenchmark\endcsname{Final-scheme radial-profile differences against Clawpack within $r\leq4$ m.}
+\newcommand{\figfull}[3]{\par\begin{figure}[htbp]\centering\includegraphics[width=#2\linewidth]{#1.pdf}\caption{#3}\label{fig:#1}\end{figure}\par}
+\lstset{basicstyle=\ttfamily\footnotesize,breaklines=true,frame=single}
+\begin{document}\hypersetup{pageanchor=false}
+\begin{titlepage}\centering
+{\large Skolkovo Institute of Science and Technology\par}
+\vspace{8mm}{\large Modeling with Open Source Software\par}
+\vfill{\Huge\bfseries SWEshockCatcher\par}\vspace{5mm}
+{\LARGE Verification and numerical investigation of an explicit shallow-water solver in OpenFOAM\par}
+\vspace{12mm}{\Large Final Technical Report\par}
+\vspace{12mm}{\large Grigory Guliy\par}\vfill
+{\large 14 December 2026\par}\vspace{8mm}
+\begin{minipage}{.91\linewidth}
+\textbf{Abstract.}
+A custom C++ finite-volume solver for the shallow-water equations is investigated using planar and radial dam breaks, dry and nearly dry fronts, and exact shear-transport solutions. The final study compares slope limiters and time integrators, then selects van Leer reconstruction with SSPRK2 as a compromise between dissipation and oscillations. In the wet dam break this reduces the mean depth error from $2.03\,10^{-4}$ to $1.26\,10^{-4}$ m relative to minmod/SSPRK2, while narrowing the shock from 2.43 to 1.91 cells. This improvement does not imply a TVD theorem: the maximum sampled depth-TV growth is 0.68\%.
+Mesh refinement gives approximately first-order mean errors for dam breaks, order 0.71 for a transported tangential discontinuity, and order 2.00 for smooth shear. An independent fixed-mesh time-step study gives order 2.01. A new $300^2$ radial calculation agrees with archived Clawpack solutions to about $10^{-3}$ m in radial-profile depth difference. Conservation, residual angular motion, execution cost, reproducibility, and the limits of these verification claims are quantified.
+\end{minipage}\end{titlepage}
+\hypersetup{pageanchor=true}\pagenumbering{roman}
+\tableofcontents\newpage\pagenumbering{arabic}
+
+\section{Introduction}
+Depth-averaged shallow-water equations (SWE) describe long gravity waves, hydraulic jumps, and inundation within a conservative hyperbolic model. Dam-break problems test nonlinear wave propagation and wetting, while tangential contacts expose numerical diffusion of shear. These features allow a quantitative investigation of a shock-capturing algorithm rather than relying only on visually plausible solutions.
+
+The project implements an explicit solver directly on OpenFOAM mesh and field data structures. The progress report introduced the model, HLL/HLLC fluxes, limited reconstruction, and planar and radial tests. This revised report preserves its structure and adds controlled limiter/integrator comparisons, systematic mesh refinement, independent temporal refinement, and a shear-transport family with an exact solution. A fresh radial benchmark uses the selected final numerical configuration.
+
+The questions are: how much diffusion can be removed without substantial oscillations; where second-order accuracy is actually observed; how Cartesian geometry affects radial flow; and which claims are supported by analytical or independent numerical references? The companion package contains 106 case templates, representing 102 distinct original run directories because four fine-grid planar results are reused.
+
+The source repository is \url{https://github.com/Illus1onist/SWEshockCatcher}. The final study is archived under \href{https://github.com/Illus1onist/SWEshockCatcher/tree/final-report-2026-12-14}{release tag \texttt{final-report-2026-12-14}}. It includes the numerical supplement in \texttt{final\_study/} and manuscript sources and PDF in \texttt{report\_final/}.
+
+\section{Mathematical formulation}
+\subsection{Conservation laws}
+For a flat bed, depth $h$, horizontal velocity $\bm u=(u,v)$ and discharge $\bm q=h\bm u$ satisfy
+\begin{align}
+ \partial_t h+\nabla\cdot(h\bm u)&=0,\\
+ \partial_t(h\bm u)+\nabla\cdot(h\bm u\otimes\bm u+\Pi I)&=0,
+ &\Pi&=\tfrac12 gh^2.
+\end{align}
+Here $g=9.81$ m/s$^2$, $h$ has units m, $h\bm u$ has units m$^2$/s, and $\Pi$ has units m$^3$/s$^2$. The latter is depth-integrated pressure divided by density, not pressure in Pa. Bed slope, friction, viscosity, rotation and forcing are excluded. Hydrostatic pressure and depth-uniform horizontal velocity close the model \cite{leveque,toroSWE}.
+
+In a face-normal direction the characteristic speeds are $u_n-c,u_n,u_n+c$, with $c=\sqrt{gh}$. The middle wave carries tangential velocity. HLL retains the outer waves but averages over the contact; HLLC introduces a middle state and can preserve a stationary tangential discontinuity \cite{hll,hllc}.
+
+The conservative form is chosen to retain the integral mass and momentum balances across hydraulic jumps. For a smooth solution the momentum equation can equivalently be written with pressure on the right,
+\begin{equation}
+ \partial_t(h\bm u)+\nabla\cdot(h\bm u\otimes\bm u)=-\nabla\Pi,
+\end{equation}
+or, using continuity and dividing by $h>0$, in primitive form,
+\begin{equation}
+ \partial_t\bm u+(\bm u\cdot\nabla)\bm u=-g\nabla h.
+\end{equation}
+These forms help interpret acceleration, but smooth product-rule manipulations do not specify a discrete balance at a discontinuity. A hydraulic jump is governed by the weak conservation law: its normal speed $s$ satisfies
+\begin{equation}
+ s[\bm U]=[\bm F_n(\bm U)],\qquad \bm U=(h,hu,hv)^T,
+\end{equation}
+where brackets denote the jump and $\bm F_n$ includes hydrostatic pressure. A separate cell-gradient approximation to the pressure term, or a direct velocity update, need not reproduce this relation and can give an incorrect shock speed \cite{leveque}.
+
+Moving pressure to the right does not itself destroy conservation: a discretisation using consistent shared face contributions can preserve the same balance. Keeping the full momentum flux in a single Riemann problem makes that balance explicit and avoids introducing a separate pressure-gradient approximation into these flat-bed dam breaks. It also avoids division by depth in the evolved variables at a dry front. Accordingly, the solver advances $h$ and $h\bm u$ through common face fluxes; primitive variables are used for reconstruction only. Dry-state regularisation remains an additional numerical limitation, discussed below.
+
+\subsection{Axisymmetric reduction and boundaries}
+For radial velocity $u_r$ and no angular flow,
+\begin{align}
+ \partial_t(rh)+\partial_r(rhu_r)&=0,\\
+ \partial_t(rhu_r)+\partial_r[r(hu_r^2+\Pi)]&=\Pi.
+\end{align}
+The radial source is geometric even on a flat bed. A constant-depth lake at rest requires pressure/source cancellation. With radial-weighted volumes and signed face normals, the geometric identity is $\sum_f r_f A_f n_{r,f}=V$. An unsigned sum would not give the required balance. This one-dimensional radial model is a comparison and refinement test, not an analytical solution of a nonlinear radial dam break.
+
+An alternative expansion for $r>0$ is
+\begin{equation}
+ \partial_t h+\partial_r(hu_r)=-\frac{hu_r}{r},\qquad
+ \partial_t(hu_r)+\partial_r(hu_r^2+\Pi)=-\frac{hu_r^2}{r}.
+\end{equation}
+It exposes geometric spreading as explicit $1/r$ terms, whose treatment requires care near the axis. The implemented weighted form retains radial mass conservation through annular face fluxes and avoids those explicit divisions. Its remaining $\Pi$ source is required by radial geometry and is balanced against pressure flux in the lake-at-rest test. Thus the useful distinction is a consistent flux/source balance, rather than the presence or absence of a right-hand side.
+
+The planar dam separates water initially at rest with left depth 1 m and right depth 0.1 m (wet), 0 (dry), or 0.001 m (nearly dry). Planar boundaries use outflow conditions. The main two-dimensional radial case has $h_{\rm in}=1$ m, $h_{\rm out}=0.1$ m and $R_0=1$ m in $[-10,10]^2$ with slip outer walls. The solver recognises the slip velocity condition as a wall even when the mesh patch itself has ordinary patch type.
+
+The wall branch sets zero mass flux and a pressure momentum flux based on the interior depth. This gives impermeability and a lake-at-rest balance; it does not prove exact wall pressure for arbitrary impinging flow. The outward waves have not reached the walls in the reported main radial interval, so wall-reflection accuracy is not established.
+\figfull{setup}{.95}{Principal planar and radial initial conditions. The radial convergence study uses exact disk--cell area fractions rather than a point-selected disk.}
+
+\section{Dimensional analysis}
+For length $L$, depth $H$, velocity $U$ and time $L/U$, the Froude number and aspect ratio are
+\begin{equation}
+ \mathrm{Fr}=\frac{U}{\sqrt{gH}},\qquad \varepsilon=\frac{H}{L}.
+\end{equation}
+Choosing $U=\sqrt{gH}$ removes a coefficient from the nondimensional equations; it does not make the local flow everywhere critical. Dam-break waves connect regions of different local Froude number. Small exterior depth produces a fast thin layer and makes velocity and front position sensitive to depth regularisation.
+
+The SWE approximation is controlled when depth is small compared with the relevant horizontal variation scale and vertical accelerations are small. The main radial release has $H/R_0=1$; the separate 2:1 benchmark has $H/R_0=4$ using inner depth. Instantaneous removal therefore does not represent a controlled shallow-aspect-ratio description of a real three-dimensional release. These are numerical tests of the SWE model; experimental agreement for an actual dam failure is not established.
+
+The computational signal speed is $|u_n|+\sqrt{gh}$. At fixed final time, refining an explicit two-dimensional grid increases both cell count and step count. Approximately $N^3$ work growth is consequently expected for an $N\times N$ family, before overhead and changing wave speeds are considered.
+
+\section{Numerical methodology}
+\subsection{Finite volumes and reconstruction}
+For cell $i$, volume $V_i$ and outward normals $\bm n_{if}$,
+\begin{equation}
+ \frac{d\bm U_i}{dt}=\mathcal L_i(\bm U)
+ =-\frac{1}{V_i}\sum_{f\in\partial i}A_f\widehat{\bm F}
+ (\bm U^-_f,\bm U^+_f;\bm n_{if})+\bm S_i,\qquad
+ \bm U=(h,hu,hv)^T.
+\end{equation}
+An internal face flux enters neighbouring cells with opposite signs. The code uses HLL in the planar reduction and HLLC for two-dimensional flow, with HLL fallback at wet/dry interfaces. OpenFOAM supplies geometry, dictionaries and field I/O; the custom C++ application assembles the explicit update.
+
+Primitive variables are reconstructed linearly at faces. The validated scope is uniform aligned Cartesian meshes and extruded one-dimensional reductions. Polyhedral mesh interfaces in the implementation do not demonstrate accuracy on arbitrary skewed grids.
+
+The final solver supports first-order reconstruction, a Barth--Jespersen-type option, minmod, generalised minmod with parameter $\theta$, and van Leer \cite{bj,vanleer}. For neighbouring one-dimensional slopes $a,b$,
+\begin{align}
+ \operatorname{minmod}(a,b)&=
+ \begin{cases}\operatorname{sign}(a)\min(|a|,|b|),&ab>0,\\0,&ab\leq0,\end{cases}\\
+ \operatorname{VL}(a,b)&=
+ \begin{cases}2ab/(a+b),&ab>0,\\0,&ab\leq0.\end{cases}
+\end{align}
+Van Leer retains more slope than minmod when both estimates agree, while suppressing slopes across a sign change. Generalised minmod uses $\theta=1.3$ and 1.5 in the matrix. The BJ path is face-specific bounded reconstruction in this code, not an assertion of exact identity with every version of the original cellwise algorithm. First-order runs provide dissipation controls.
+
+\subsection{Time integration and TVD}
+Forward Euler and the two-stage strong-stability-preserving method are
+\begin{align}
+ \bm U^{n+1}&=\bm U^n+\Delta t\,\mathcal L(\bm U^n),\\
+ \bm U^{(1)}&=\bm U^n+\Delta t\,\mathcal L(\bm U^n),\\
+ \bm U^{n+1}&=\tfrac12\bm U^n+
+ \tfrac12[\bm U^{(1)}+\Delta t\,\mathcal L(\bm U^{(1)})].
+\end{align}
+SSPRK2 is second-order in time for sufficiently smooth solutions. Its convex decomposition into forward-Euler steps transfers an available forward-Euler strong-stability property under the corresponding step bound, with SSP coefficient one \cite{ssp}. It does not create that property for a spatial operator which lacks it.
+
+For one-dimensional sampled depth,
+\begin{equation}
+ TV(h)=\sum_{j=1}^{N-1}|h_{j+1}-h_j|.
+\end{equation}
+TVD requires $TV(h^{n+1})\leq TV(h^n)$ for the specified discrete problem and boundaries. A slope limiter alone is insufficient: numerical flux, reconstructed variables, update coefficients, time integrator, CFL and boundary contributions all matter. Scalar one-dimensional theory does not automatically apply componentwise to nonlinear SWE, wet/dry regularisation, radial sources or a multidimensional update.
+
+The reported variation metric is the maximum increase among \emph{saved} times relative to initial TV. A small positive value is empirical evidence of limited growth, not a proof of TVD or a bound on unsaved stages. Velocity TV near drying is particularly sensitive because velocity divides momentum by small depth.
+
+\subsection{Dry states and CFL}
+Depth floors, a dry tolerance and dry-cell momentum reset prevent divisions by zero and support the tested fronts. Positive saved depths after clipping do not prove mathematical positivity preservation. Clipping can change mass; resetting dry momentum can change momentum. Both require diagnostics.
+
+Adaptive steps use $\ell_i=V_i/\max_f A_f$ and the speed $|\bm u_i|+\sqrt{gh_i}$, with $\Delta t=\min_i[C\,\ell_i/(|\bm u_i|+\sqrt{gh_i})]$ capped by \texttt{maxDeltaT}. Extrusion faces are OpenFOAM \texttt{empty} patches and supply no active area. Dam-break and radial studies use $C=0.1$, deliberately conservative for the explicit multidimensional update. Mesh studies retain this policy, measuring the combined method along a refinement path. A separate fixed-mesh study isolates temporal error.
+
+The depth floor is $10^{-10}$ m, default dry tolerance is $10^{-8}$ m, and default first-order reconstruction threshold is $10^{-4}$ m. These numerical scales lie well below the 1 m depth scale, but can affect thin dry-front tails; they do not represent physical roughness or a measured film thickness. Per-case dictionaries are the authoritative configuration. Resolution is assessed by refinement rather than presumed adequate from these thresholds.
+
+\section{Computational setup}
+\subsection{Cases, references and errors}
+Wet and dry planar dams use $x\in[-10,10]$, $t=1$ s; the nearly dry case uses $x\in[-160,160]$, $t=16.5$ s. Refinement uses $N=250,500,1000,2000$. The radial one-dimensional domain is $[0,10]$ m with the same four counts and $t=2$ s. Two-dimensional radial refinement uses $50^2,100^2,200^2,400^2$ cells.
+
+Radial refinement starts from exact area averages of the initial disk, keeping mass consistent across levels. The earlier $400^2$ method-matrix run used point selection; its angular diagnostics are identified separately and not mixed into that refinement sequence. Shear uses two cells in homogeneous $x$ and $N_y=50$ through 1600 over $y\in[-1,1]$, with $t=0.2$ s. Constant states outside the transition make outflow boundaries compatible with the exact solution over this interval.
+
+The primary errors compare numerical and analytical cell averages:
+\begin{equation}
+ E_h=\frac{\sum_i V_i|h_i-\bar h_i^{\,\mathrm{exact}}|}{\sum_i V_i},
+ \qquad
+ E_u=\frac{\sum_i V_i|u_i-\bar u_i^{\,\mathrm{exact}}|}{\sum_i V_i}.
+\end{equation}
+Planar reference profiles are entropy-admissible solutions of the one-dimensional shallow-water Riemann problem with two initially constant states \cite{toroSWE,leveque}. For the wet and nearly dry data, a left rarefaction and a right shock connect through a constant intermediate state. With a dry downstream bed, the limiting solution is a rarefaction terminating at a moving wetting edge. These are the analytical references used throughout the report. Integrating them over cells avoids point-sampling errors at cut shocks and contacts. Independent quadrature checks verify the compact shear antiderivative and circle-cell integration.
+
+Without an exact solution we use conservative restriction $\mathcal R$:
+\begin{equation}
+ D_{\Delta x}=\|h_{\Delta x}-\mathcal R h_{\Delta x/2}\|_{1,\mathrm{mean}},
+ \qquad p_{\rm local}=\frac{\log(D_{\Delta x}/D_{\Delta x/2})}{\log2}.
+\end{equation}
+These are self differences, not independently known absolute errors. Fitted slopes use the finest three available positive-error points; radial studies have only three mesh-pair differences. All coarse points remain visible. In the common plot, depth is scaled by 1 m and shear velocity by 2 m/s. Vertical levels do not rank the difficulty of different physical problems.
+
+\subsection{Computational resources and checks}
+Runs use OpenFOAM v2406 under WSL2/Ubuntu 24.04, GCC 13.3 and Python 3.12.3 on an Intel Core i5-1035G1 (four physical cores, eight logical processors). Linux exposes about 3.70 GiB RAM. Every solver run is serial. Concurrent dispatch of independent cases (up to four historically, two for the added experiments) is task parallelism, not domain-decomposed MPI execution.
+
+New selected runs were measured using GNU \texttt{time -v}. CPU-hours are $(t_{\rm user}+t_{\rm system})/3600$ and memory is peak RSS. Solver wall time excludes mesh generation but includes startup and field I/O.
+\tabfile{resources}
+Doubling radial resolution from $100^2$ to $200^2$ raises CPU time from 5.58 to 45.53 s, a factor 8.16 consistent with explicit two-dimensional work growth. This is not a parallel scalability measurement. The historical $400^2$ refinement pipeline took about 355 s including \texttt{blockMesh}; comparable CPU/RSS were not recorded.
+
+Earlier OpenFOAM laboratory work on small quasi-two-dimensional grids did not consistently benefit from MPI in workstation runs. That experience motivated prioritising independent-case concurrency for this study: when each rank has little work, communication and synchronisation overhead, together with competition for shared CPU and memory resources, can offset the gain. This is a practical motivation rather than a scaling result for the present solver. No MPI implementation or scaling experiment was carried out for SWEshockCatcher; processor-face exchange and a global CFL reduction would first need implementation and verification. The reported meshes fit available serial memory, and independent cases supply useful concurrency without inter-rank synchronisation.
+
+All final saved fields are checked for sizes, finite values, positive regularised depth, final time and a successful \texttt{End} marker. Two original minmod fine-grid planar runs reproduce final depth/momentum byte-for-byte after the limiter additions. A clean portable build and three independent smoke runs test the distributed build/run/analyse path.
+
+\section{Results and discussion}
+\subsection{Planar waves and limiter selection}
+The wet dam break produces a left-going rarefaction, an intermediate moving state and a right-going hydraulic shock. The dry case has a continuous rarefaction down to a moving zero-depth edge; the nearly dry case retains a small finite shock. These different regularity classes should not be judged solely by a common visual impression.
+\figfull{limiter_profiles}{.95}{Whole depth profiles and front details on the finest planar meshes. Exact curves are cell averages; front windows have different physical scales.}
+\FloatBarrier
+The wet comparison below reports mean depth error, local peak overshoot, maximum saved depth-TV growth and 90--10\% shock width in cells. Overshoot is $100(h_{\max,\mathrm{local}}/h_*-1)$, relative to the exact intermediate depth $h_*$ in a window from 50 cells behind to five cells ahead of the exact shock. Width uses linearly interpolated crossings of $h_R+0.9(h_*-h_R)$ and $h_R+0.1(h_*-h_R)$ nearest that shock.
+\tabfile{limiter_wet}
+Relative to minmod/SSPRK2, van Leer/SSPRK2 reduces mean depth error by 37.6\% and width by 21.3\%. Maximum saved TV growth rises from 0.589\% to 0.677\%, while local overshoot is only about $5.4\,10^{-4}$\%. This is a useful accuracy/diffusion compromise with a small accepted variation increase. BJ/SSPRK2 can have a lower global mean error, but its local oscillatory behaviour prevents a blanket ranking from that norm alone.
+\tabfile{planar_errors}
+For the nearly dry front, minmod-to-van-Leer substitution lowers mean depth error from $2.87\,10^{-4}$ to $1.81\,10^{-4}$ m, narrows the shock from 3.79 to 2.73 cells, and reduces local overshoot from 0.0161\% to 0.00242\%. Euler controls show that the integrator also changes diffusion and oscillations; the limiter is not the sole determinant.
+
+The exact zero-depth dry front is $x_f=2\sqrt{gh_L}t=6.2642$ m at $t=1$ s. A numerical position defined by $h>10^{-6}$ m is 6.345 m for van Leer and 6.135 m for minmod in the finest comparison. The exact positive-depth contour lies behind the zero-depth front. Thresholds probe different portions of a thin tail, so these numbers alone cannot define a universal front-position error. Mean depth error is more stable, but underweights velocity errors in thin water.
+
+\subsection{Mesh convergence}
+\figfull{mesh_convergence}{.97}{Common log--log refinement plot. Solid lines are analytical errors; dashed radial lines are consecutive-grid self differences. Stationary shear has zero measured velocity error and cannot appear on logarithmic axes.}
+\tabfile{mesh_orders}
+Wet, dry and nearly dry dam breaks have fitted slopes 1.02, 1.01 and 1.01. This is compatible with second-order reconstruction in smooth regions and first-order global behaviour when a shock or nonsmooth wetting edge controls the norm. Nominal reconstruction order is not universal solution order.
+
+Transported discontinuous shear has fine-grid slope 0.705. Its coarsest point is nonmonotone because interface phase relative to cells changes; that point is retained in the figure. Sublinear convergence for contacts in limited schemes is documented in the literature \cite{banks}; the particular exponent here is empirical, not a general constant for TVD methods.
+
+Smooth shear gives 2.001 on the finest three meshes. Radial one-dimensional self differences give 0.977. The two-dimensional radial fit gives 1.304, but local slopes change from 1.530 to 1.078. The latest pair is near first order; three differences are insufficient to establish an asymptotic order of 1.30. More refinement and an independent reference would be needed to separate front, angular and initial-geometry errors.
+
+\subsection{Independent time-step convergence}
+A CFL-coupled mesh study cannot isolate temporal accuracy. A separate experiment fixes smooth shear at $2\times100$ cells and $t=0.2$ s, varying $\Delta t=0.0016,0.0008,0.0004,0.0002$ s. A reference at $\Delta t_{\rm ref}=0.000025$ s supplies
+\begin{equation}
+ D_t=\frac{\|u_{\Delta t}-u_{\Delta t_{\rm ref}}\|_{1,\mathrm{mean}}}{2\ {\rm m/s}}.
+\end{equation}
+Both \texttt{deltaT} and \texttt{maxDeltaT} are fixed to the target. The CFL cap is inactive; the largest directional Courant sum is below approximately 0.31. Logs confirm 125, 250, 500, 1000 and 8000 steps.
+\tabfile{time_orders}
+\figfull{time_convergence}{.96}{Same-mesh temporal differences converge at second order (left). Error against the continuous solution approaches fixed spatial error (right). The temporal reference has a finite smaller step.}
+The fit is 2.011, with local slopes 2.002, 2.005 and 2.017. This directly supports SSPRK2 temporal order in a smooth regime. The continuous-solution error stays near $1.6\,10^{-4}$ in the scaled norm because the spatial mesh is fixed. Euler remains a method-matrix control; an independent Euler temporal-order study is not claimed.
+
+\subsection{Shear transport and contact resolution}
+Set $h=H=1$ m, $v=V$ constant and $u=u_0(y-Vt)$. The SWE reduce exactly to $\partial_tu+V\partial_yu=0$. The discontinuous profile is $u_0(y)=\operatorname{sign}(y)$ m/s. A stationary sheet uses $V=0$; translation uses $V=0.5$ m/s. Smooth verification uses the compact $C^2$ transition
+\begin{equation}
+ u_0(y)=2(6z^5-15z^4+10z^3)-1,\qquad
+ z=\operatorname{clip}\left(\frac{y+0.25}{0.5},0,1\right).
+\end{equation}
+Exact cell averages include partial cells cut by a moving contact.
+\figfull{shear}{.96}{Shear geometry and profiles. Constant depth/normal velocity isolate tangential transport. HLL/HLLC controls use identical minmod/SSPRK2 settings; final moving shear uses van Leer/SSPRK2.}
+\tabfile{shear_errors}
+At $t=0.2$ s the original fixed-setting HLL/HLLC controls give physical mean $u$ errors 0.04178/0 m/s for stationary shear and 0.04161/0.02125 m/s for moving shear. Zero stationary HLLC error demonstrates aligned contact preservation, not exact transport of a moving contact. Van Leer/SSPRK2 gives 0.01757 m/s for moving shear at $N_y=100$.
+
+Depth error is zero and normal-velocity deviations remain at rounding level (up to about $2.4\,10^{-15}$ m/s). This deliberately simple case verifies numerical transport; it is not a Kelvin--Helmholtz instability study. There is no perturbation, mixing law or instability-growth comparison. Its simplicity isolates stationary contact resolution, discontinuous transport and smooth accuracy without uncertain physical reference data.
+
+\subsection{Radial propagation and angular errors}
+\figfull{radial_evolution}{.94}{Radial depth and velocity evolution for the selected scheme. Geometric spreading distinguishes this flow from a planar dam break.}
+\figfull{radial_fields}{.97}{Main $400^2$ method-matrix run at $t=2$ s: depth, radial velocity and residual tangential velocity. This uses the earlier point-selected disk, distinct from the area-fraction refinement sequence.}
+\tabfile{radial_metrics}
+The release develops an outward front and an interior depression. Geometry spreads discharge over an increasing circumference, so planar plateau values and wave speeds do not directly predict radial profiles. Radial averages are useful but can conceal angular defects.
+
+For the point-selected $400^2$ van Leer/SSPRK2 run, relative mass change is about $2.26\,10^{-11}$. RMS tangential velocity is 0.00341 m/s and its maximum is 0.0534 m/s; minmod gives 0.00366 and 0.0696 m/s. Reflection and coordinate-transpose depth differences are zero in the recorded diagnostic. These discrete Cartesian symmetries do not imply continuous rotational symmetry: fourfold grid imprinting is compatible with them.
+
+The radial lake-at-rest regression supports pressure/source cancellation. It does not establish a general variable-topography well-balanced theorem. Mass conservation, positive regularised depth, symmetry and profile accuracy answer different questions.
+\FloatBarrier
+\subsection{Independent-code benchmark}
+A new final-scheme run uses $h_{\rm in}=2$ m, $h_{\rm out}=1$ m, $R_0=0.5$ m, $300^2$ cells over $[-5,5]^2$ and outflow boundaries. It is compared with archived Clawpack HLLE/MC and Roe/MC fields \cite{clawpack}. The references use $g=1,t=2.5$; equivalent dimensional scaling is
+\begin{equation}
+ t=2.5/\sqrt{9.81}=0.7981885710\ {\rm s},
+ \qquad \bm u=\sqrt{9.81}\,\bm u_{g=1}.
+\end{equation}
+Array orientation and coordinates are aligned before raw-field comparison. Radial profiles use 0.05 m bins within $r\leq4$ m.
+\figfull{benchmark}{.97}{Fresh final-scheme radial benchmark against two archived Clawpack algorithms. Reference-algorithm differences reveal numerical uncertainty.}
+\tabfile{benchmark}
+Mean radial-profile depth differences are $1.066\,10^{-3}$ m against HLLE/MC and $0.948\,10^{-3}$ m against Roe/MC. Radial-velocity differences are $3.101\,10^{-3}$ and $2.915\,10^{-3}$ m/s. Raw-field mean depth differences are $8.56\,10^{-4}$ and $6.45\,10^{-4}$ m.
+
+The final solver's radial-profile peak depth is 1.14314 m versus 1.14497 and 1.14775 m; peak radial velocity is 0.44368 m/s versus 0.44545 and 0.45359 m/s. Distinct fluxes, limiting, front thickness and Cartesian geometry can explain discrepancies. Neither reference is exact. This supports independent-code verification of SWE computation, rather than experimental validation of the physical closure.
+
+\subsection{Uncertainty and validation scope}
+The main uncertainties are discretisation near nonsmooth waves, wet/dry thresholds, interface phase relative to cells, circle initialisation, finite temporal-reference error and independent-reference discretisation. Exact cell averages remove a sampling error; conservative restriction removes another. The fixed-mesh study separates temporal and spatial effects; two Clawpack algorithms expose reference sensitivity.
+
+The reported mass change concerns one closed radial run and must not be extrapolated to all dry fronts. Outflow mass change can be physical. Saved-time TV maxima do not sample every stage. A small mean error does not exclude local oscillations. The selected algorithm remains a measured compromise, not a proven globally TVD or positivity-preserving method.
+
+Planar and shear analytical solutions verify numerical accuracy for the mathematical model. The radial comparison checks code consistency. No laboratory data, measured uncertainty bars, friction calibration or three-dimensional dam-removal dynamics are available. Experimental model validation remains future work.
+
+\section{Conclusions and future research}
+\begin{enumerate}
+\item Van Leer/SSPRK2 improves the tested diffusion/oscillation compromise: wet mean depth error falls by 37.6\% and shock width by 21.3\%, with maximum sampled depth-TV growth below 0.7\%. This is not a TVD proof.
+\item Measured order depends on regularity: approximately one for dam breaks, 0.71 for moving discontinuous shear and two for smooth shear. Radial self differences are not exact errors.
+\item A distinct fixed-mesh study observes SSPRK2 temporal order 2.01. Continuous-solution error saturates at fixed spatial error.
+\item HLLC preserves aligned stationary shear; moving contacts diffuse. The closed radial case conserves mass very accurately but retains angular motion on the Cartesian grid.
+\item A final $300^2$ radial run agrees with independent Clawpack references at about $10^{-3}$ m in mean radial-profile depth. Reproducible templates and analysis accompany the manuscript.
+\end{enumerate}
+Limitations include the flat-bed inviscid model, empirical wet/dry regularisation, uniform-grid verification scope, lack of validated domain decomposition, finite refinement range and no experimental data. Refinement cannot replace checking physical assumptions.
+
+Priority extensions are conservative positivity-preserving wetting/drying, oblique contact tests, finer radial references and physical validation at shallow aspect ratio. Variable-bed balance could follow hydrostatic reconstruction \cite{audusse}. MPI work must begin with processor-face flux exchange and a global CFL reduction, then conservation and serial/parallel equivalence tests before a scalability study.
+
+\begin{thebibliography}{99}
+\bibitem{leveque} R. J. LeVeque. \emph{Finite Volume Methods for Hyperbolic Problems}. Cambridge University Press, 2002.
+\bibitem{toroSWE} E. F. Toro. \emph{Shock-Capturing Methods for Free-Surface Shallow Flows}. Wiley, 2001.
+\bibitem{hll} A. Harten, P. D. Lax, B. van Leer. On upstream differencing and Godunov-type schemes for hyperbolic conservation laws. \emph{SIAM Review} 25 (1983), 35--61.
+\bibitem{hllc} E. F. Toro, M. Spruce, W. Speares. Restoration of the contact surface in the HLL-Riemann solver. \emph{Shock Waves} 4 (1994), 25--34.
+\bibitem{vanleer} B. van Leer. Towards the ultimate conservative difference scheme. II. Monotonicity and conservation combined in a second-order scheme. \emph{J. Comput. Phys.} 14 (1974), 361--370. \href{https://doi.org/10.1016/0021-9991(74)90019-9}{doi:10.1016/0021-9991(74)90019-9}.
+\bibitem{bj} T. J. Barth, D. C. Jespersen. The design and application of upwind schemes on unstructured meshes. AIAA Paper 89-0366, 1989.
+\bibitem{ssp} S. Gottlieb, C.-W. Shu, E. Tadmor. Strong stability-preserving high-order time discretization methods. \emph{SIAM Review} 43 (2001), 89--112. \href{https://doi.org/10.1137/S003614450036757X}{doi:10.1137/S003614450036757X}.
+\bibitem{banks} J. W. Banks, T. D. Aslam, W. J. Rider. On sub-linear convergence for linearly degenerate waves in capturing schemes. \emph{J. Comput. Phys.} 227 (2008), 6985--7002.
+\bibitem{audusse} E. Audusse et al. A fast and stable well-balanced scheme with hydrostatic reconstruction for shallow water flows. \emph{SIAM J. Sci. Comput.} 25 (2004), 2050--2065.
+\bibitem{clawpack} K. T. Mandli et al. Clawpack: building an open source ecosystem for solving hyperbolic PDEs. \emph{PeerJ Comput. Sci.} 2 (2016), e68. \href{https://doi.org/10.7717/peerj-cs.68}{doi:10.7717/peerj-cs.68}.
+\bibitem{weller} H. G. Weller et al. A tensorial approach to computational continuum mechanics using object-oriented techniques. \emph{Computers in Physics} 12 (1998), 620--631.
+\bibitem{foam} OpenCFD Ltd. OpenFOAM v2406 documentation. \url{https://www.openfoam.com/documentation/}.
+\bibitem{repo} G. Guliy. SWEshockCatcher, final report release \texttt{final-report-2026-12-14}. \url{https://github.com/Illus1onist/SWEshockCatcher/tree/final-report-2026-12-14}. Original baseline commit \texttt{44e3120}.
+\end{thebibliography}
+\clearpage\appendix
+\section{Implementation and configuration}
+The supplement freezes the investigated C++ solver in \texttt{final\_study/solver/SWEshockFoam.C}; it does not replace the original default solver. The extra build target is \texttt{SWEshockFoam-final}. Original BJ/Euler defaults remain in source; final cases explicitly choose settings:
+\begin{lstlisting}
+limiterType       vanleer;  // bj|minmod|gminmod|vanleer|first
+timeIntegrator    ssprk2;   // euler|ssprk2
+// limiterTheta   1.5;      // used only for gminmod
+\end{lstlisting}
+Complete dictionaries, including flux selection, CFL, dry thresholds and output schedules, are distributed per case. Conserved fields are \texttt{h} and \texttt{hU}; velocity diagnostics use the analysis regularisation conventions.
+
+The package records input SHA-256 hashes, solver hash, baseline commit, environment, case identifiers, resources, benchmark metadata and regression results. The 106 templates comprise 56 method-matrix records, 36 refinement records, four HLL/HLLC controls, eight temporal/benchmark/resource experiments and two lake-at-rest regressions. Four reused planar results have separate study identifiers but share their original source run.
+
+\section{Reproducibility}
+Use Linux or WSL with OpenFOAM v2406, a C++ toolchain, Python 3, NumPy and Matplotlib. The package includes initial fields and dictionaries, not generated meshes, executables or all time directories.
+\begin{lstlisting}
+git clone --branch final-report-2026-12-14 \
+  https://github.com/Illus1onist/SWEshockCatcher.git
+cd SWEshockCatcher
+source /usr/lib/openfoam/openfoam2406/etc/bashrc
+bash final_study/build.sh
+python3 final_study/run.py --group verification --workers 1
+python3 final_study/run.py --group all --workers 2 --resume
+python3 final_study/analyze.py --require-all
+python3 final_study/plot_report.py --data final_study/generated/analysis
+cd report_final
+pdflatex -interaction=nonstopmode -halt-on-error main.tex
+pdflatex -interaction=nonstopmode -halt-on-error main.tex
+\end{lstlisting}
+Adjust the OpenFOAM installation path for the host. The runner checks frozen inputs, creates separate outputs and refuses to overwrite an incomplete run. \texttt{--resume} skips completed cases; the default group is the small verification pair. \texttt{--case} selects a manifest identifier.
+
+To regenerate submitted figures without simulation, run \texttt{python3 final\_study/plot\_report.py}; it reads the checked compact snapshot. To use newly simulated fields, analyse all cases first and pass the generated directory as above. Clawpack arrays and generator scripts are archived under \texttt{final\_study/references/clawpack}. Regeneration requires PyClaw; comparison against archived arrays does not.
+
+The snapshot records the reported campaign; it cannot replace rerunning a modified solver. Timing varies with hardware load and I/O. The companion archive and tagged repository contain final sources, templates, references and manuscript. Use the release tag above to reproduce the reported version rather than an evolving branch. Frozen case inputs and the solver source retain their exact bytes across Git checkouts so that the distributed SHA-256 checks remain meaningful.
+\end{document}

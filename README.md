@@ -1,5 +1,24 @@
 # SWEshockCatcher
 
+## Final study — 14 December 2026
+
+The revised [final report](report_final/main.pdf) and its
+[reproduction supplement](final_study/README.md) extend the progress report
+with van Leer/minmod/BJ/generalised-minmod comparisons, Euler/SSPRK2 controls,
+exact shear transport, mesh and independent time-step convergence,
+measured CPU/RSS and a fresh Clawpack benchmark.
+See [requirements coverage](report_final/REQUIREMENTS_RU.md) for limitations.
+The selected final configuration is van Leer + SSPRK2; the supplement builds a
+separate solver target and retains the original solver below.
+
+The final supplement is available under
+[release tag final-report-2026-12-14](https://github.com/Illus1onist/SWEshockCatcher/tree/final-report-2026-12-14).
+Descriptions below document the original progress version. In particular,
+positive clipped depths do not prove positivity preservation, and an interior
+pressure wall flux is not proven exact for general impinging flow.
+
+## Original progress version
+
 A compact, explicit finite-volume solver for the two-dimensional
 shallow-water equations, implemented as an OpenFOAM application, together
 with its 1D/2D verification cases and the progress report.

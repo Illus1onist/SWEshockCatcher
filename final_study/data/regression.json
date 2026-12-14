@@ -1,0 +1,10 @@
+{
+  "euler": {
+    "h": true,
+    "hU": true
+  },
+  "ssprk2": {
+    "h": true,
+    "hU": true
+  }
+}

@@ -1,0 +1,3 @@
+SWEshockFoam.C
+
+EXE = $(SWE_FINAL_BIN)/SWEshockFoam-final

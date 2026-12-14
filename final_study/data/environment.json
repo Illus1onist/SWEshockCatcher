@@ -1,0 +1,10 @@
+{
+  "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "cpu_model": "Intel Core i5-1035G1",
+  "physical_cores": 4,
+  "logical_processors": 8,
+  "python": "3.12.3",
+  "openfoam": "2406",
+  "compiler": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "memory_available_to_linux_MiB": 3787.65625
+}

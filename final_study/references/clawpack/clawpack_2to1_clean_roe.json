@@ -1,0 +1,19 @@
+{
+  "solver": "Clawpack 5.14 PyClaw classic 2D, Roe + entropy fix + MC",
+  "g": 1.0,
+  "h_in": 2.0,
+  "h_out": 1.0,
+  "R0": 0.5,
+  "domain": [
+    -5.0,
+    5.0
+  ],
+  "mx": 300,
+  "my": 300,
+  "tfinal": 2.5,
+  "cfl_desired": 0.5,
+  "h_min": 0.874208905922237,
+  "h_max": 1.1502161246731937,
+  "symmetry_x": 6.439293542825908e-15,
+  "symmetry_y": 6.217248937900877e-15
+}

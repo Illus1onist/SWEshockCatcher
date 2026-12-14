@@ -1,0 +1,11 @@
+{
+  "author": "Grigory Guliy",
+  "date": "2026-12-14",
+  "base_git_commit": "44e312063d4e74ce52ce5eaf869a453efdc74d94",
+  "solver_sha256": "9c1b0a9b966dfe2afa6557be06687a6fcea4d68bed033fcd2ec1340cc478de13",
+  "cases": 106,
+  "mpi_supported": false,
+  "task_parallelism": "independent serial processes, up to 4",
+  "distinct_archived_case_paths": 102,
+  "source_pdf_sha256": "a163659b25d33b76cfdf221453f244c786c9a005ccbdace28df796511448db08"
+}
